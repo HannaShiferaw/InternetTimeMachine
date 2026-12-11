@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internet Time Machine</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Verdana, sans-serif; margin: 0; background: #F1F5F9; color: #1F2937; line-height: 1.6; }
+  header { background: #1E3A5F; color: #fff; padding: 28px 20px; text-align: center; }
+  header h1 { margin: 0; font-size: 26px; }
+  header p { color: #FCD34D; margin: 6px 0 0; font-size: 14px; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+  .card { background: #fff; border-radius: 8px; padding: 20px; margin: 14px 0; border-top: 5px solid #1E3A5F; }
+  .card.gold { border-top-color: #B38D34; }
+  h2 { color: #1E3A5F; font-size: 18px; margin: 0 0 6px; }
+  .muted { color: #64748B; font-size: 13px; }
+  input, textarea { width: 100%; padding: 10px; margin: 6px 0; font-family: Verdana, sans-serif; font-size: 15px; border: 1px solid #CBD5E1; border-radius: 6px; }
+  button { background: #1E3A5F; color: #fff; border: none; padding: 12px 20px; font-family: Verdana, sans-serif; font-size: 15px; border-radius: 6px; cursor: pointer; width: 100%; margin-top: 8px; }
+  button.gold { background: #B38D34; }
+  button.small { width: auto; padding: 6px 12px; font-size: 13px; margin: 4px 4px 0 0; }
+  button.plain { background: #fff; color: #1E3A5F; border: 2px solid #1E3A5F; }
+  .snap { border: 1px solid #E2E8F0; border-radius: 6px; padding: 12px 14px; margin: 10px 0; }
+  .snap b { color: #1E3A5F; }
+  .date { color: #B38D34; font-weight: bold; }
+  a { color: #1E3A5F; }
+  #error { color: #b91c1c; font-weight: bold; }
+  .year { color: #1E3A5F; font-size: 20px; margin: 18px 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Internet Time Machine</h1>
+  <p>Save how a website looked on a date. Look back at it later, in order.</p>
+</header>
+<main>
+  <div class="card">
+    <h2>Save a snapshot</h2>
+    <p class="muted">Write down what a site looked like on a date, and what had changed. This does not download the site — it saves your own note about it. The Wayback link opens the real public archive for that date.</p>
+    <input id="url" type="text" placeholder="Website address, like https://example.com">
+    <input id="title" type="text" placeholder="Title, like Example — home page">
+    <input id="date" type="date">
+    <input id="changed" type="text" placeholder="What changed? (optional)">
+    <textarea id="notes" rows="2" placeholder="Notes — what did the page look like? (optional)"></textarea>
+    <button onclick="saveSnap()">Save snapshot</button>
+    <p id="error"></p>
+  </div>
+
+  <div class="card gold">
+    <h2>Find a snapshot</h2>
+    <input id="search" type="text" placeholder="Search by site, title or notes" oninput="loadSnaps()">
+    <div id="list"><p class="muted">Loading…</p></div>
+  </div>
+
+  <div class="card">
+    <h2>Timeline</h2>
+    <p class="muted">Snapshots grouped by year, newest first.</p>
+    <div id="timeline"></div>
+  </div>
+</main>
+<script>
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('Request failed: ' + r.status));
+  return j;
+}
+function esc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function snapHTML(s) {
+  return '<div class="snap"><span class="date">' + esc(s.date) + '</span> · <b>' + esc(s.title) + '</b><br>' +
+    '<a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.url) + '</a><br>' +
+    (s.changed ? '<span>Changed: ' + esc(s.changed) + '</span><br>' : '') +
+    (s.notes ? '<span class="muted">' + esc(s.notes) + '</span><br>' : '') +
+    '<button class="small gold" onclick="wayback(\'' + s.id + '\')">Open in Wayback Machine</button> ' +
+    '<button class="small plain" onclick="delSnap(\'' + s.id + '\')">Delete</button> ' +
+    '<span class="muted" id="wb-' + s.id + '"></span></div>';
+}
+async function loadSnaps() {
+  const q = document.getElementById('search').value;
+  const list = await api('/api/snapshots?search=' + encodeURIComponent(q));
+  document.getElementById('list').innerHTML = list.length
+    ? list.map(snapHTML).join('')
+    : '<p class="muted">No snapshots yet.</p>';
+}
+async function loadTimeline() {
+  const years = await api('/api/timeline');
+  document.getElementById('timeline').innerHTML = years.map(function (g) {
+    return '<div class="year">' + esc(g.year) + '</div>' + g.snapshots.map(snapHTML).join('');
+  }).join('') || '<p class="muted">No snapshots yet.</p>';
+}
+async function saveSnap() {
+  document.getElementById('error').textContent = '';
+  try {
+    await api('/api/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: document.getElementById('url').value, title: document.getElementById('title').value,
+        date: document.getElementById('date').value, changed: document.getElementById('changed').value,
+        notes: document.getElementById('notes').value }) });
+    ['url','title','date','changed','notes'].forEach(function (id) { document.getElementById(id).value = ''; });
+    loadSnaps(); loadTimeline();
+  } catch (e) { document.getElementById('error').textContent = e.message; }
+}
+async function delSnap(id) {
+  if (!confirm('Delete this snapshot?')) return;
+  await api('/api/snapshots/' + id, { method: 'DELETE' });
+  loadSnaps(); loadTimeline();
+}
+async function wayback(id) {
+  const j = await api('/api/snapshots/' + id + '/wayback');
+  window.open(j.wayback_url, '_blank', 'noopener');
+}
+loadSnaps(); loadTimeline();
+</script>
+</body>
+</html>
